@@ -6,3 +6,4 @@
 - [2026-11-29T22:34:54] Fix minor typo in notes (entry #2)
 - [2026-11-29T15:34:26] Refactor logic and clean up formatting (entry #3)
 - [2026-11-29T11:20:37] Document key concepts and examples (entry #4)
+- [2026-11-29T20:13:51] Add practice problem solution (entry #5)
