@@ -4,3 +4,4 @@
 - [2026-11-28T13:55:47] Add practice problem solution (entry #4)
 - [2026-11-29T19:54:07] Add quick summary for review (entry #1)
 - [2026-11-29T22:34:54] Fix minor typo in notes (entry #2)
+- [2026-11-29T15:34:26] Refactor logic and clean up formatting (entry #3)
