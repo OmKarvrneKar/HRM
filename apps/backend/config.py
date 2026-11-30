@@ -198,7 +198,9 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
+    MONGODB_URI = "mongodb://localhost:27017/"
     DATABASE_NAME = "office_hrm_test"
+    USE_MOCK_DB = True
     SECRET_KEY = os.getenv("SECRET_KEY") or "test-isolated-unit-test-secret-key-32-chars-minimum"
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or "test-isolated-unit-test-jwt-secret-key-32-chars-min"
     LOGIN_RATE_LIMIT_ATTEMPTS = 100

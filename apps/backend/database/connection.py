@@ -4,12 +4,30 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict
+from urllib.parse import urlsplit, urlunsplit
 from bson import json_util
 from pymongo import MongoClient
 from pymongo.database import Database
 from config import Config
 
 logger = logging.getLogger(__name__)
+
+
+def mask_mongo_uri(uri: str | None) -> str:
+    """Masks user password in a MongoDB connection URI before logging."""
+    if not uri:
+        return ""
+    try:
+        parts = urlsplit(str(uri))
+        if parts.password is not None:
+            user = parts.username or ""
+            host = parts.hostname or ""
+            port = f":{parts.port}" if parts.port else ""
+            netloc = f"{user}:***@{host}{port}"
+            return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    except Exception:
+        pass
+    return str(uri)
 
 
 class PersistentCollectionProxy:
@@ -230,20 +248,31 @@ class DatabaseManager:
             ) from e
 
     @classmethod
-    def get_client(cls, uri: str = None) -> MongoClient:
+    def get_client(cls, uri: str = None, force_mock: bool = None) -> MongoClient:
         if cls._client is None:
             conn_uri = uri or Config.MONGODB_URI
-            force_mock = Config.USE_MOCK_DB
-            if not force_mock:
+            safe_uri = mask_mongo_uri(conn_uri)
+            use_mock = Config.USE_MOCK_DB if force_mock is None else bool(force_mock or Config.USE_MOCK_DB)
+            if not use_mock:
                 try:
-                    logger.info("Connecting to MongoDB at: %s", conn_uri)
-                    test_client = MongoClient(
-                        conn_uri,
-                        serverSelectionTimeoutMS=2000,
-                        connectTimeoutMS=2000,
-                        maxPoolSize=50,
-                        minPoolSize=5
-                    )
+                    logger.info("Connecting to MongoDB at: %s", safe_uri)
+                    is_srv = str(conn_uri).startswith("mongodb+srv://")
+                    default_timeout = 10000 if is_srv else 2000
+                    timeout_ms = int(os.getenv("MONGO_TIMEOUT_MS", str(default_timeout)))
+                    client_kwargs = {
+                        "serverSelectionTimeoutMS": timeout_ms,
+                        "connectTimeoutMS": timeout_ms,
+                        "maxPoolSize": 50,
+                        "minPoolSize": 5,
+                    }
+                    if is_srv or "tls=true" in str(conn_uri).lower() or "ssl=true" in str(conn_uri).lower():
+                        try:
+                            import certifi
+                            client_kwargs["tlsCAFile"] = certifi.where()
+                        except ImportError:
+                            pass
+
+                    test_client = MongoClient(conn_uri, **client_kwargs)
                     test_client.admin.command("ping")
                     cls._client = test_client
                     cls._is_mock = False
@@ -256,14 +285,14 @@ class DatabaseManager:
                         logger.warning(
                             "MongoDB connection unreachable at '%s' (%s). "
                             "Seamlessly engaging bulletproof disk persistence proxy fallback via mongomock "
-                            "to ensure zero connection drops.", conn_uri, e
+                            "to ensure zero connection drops.", safe_uri, e
                         )
                         import mongomock
                         cls._client = mongomock.MongoClient()
                         cls._is_mock = True
                     else:
                         err_msg = (
-                            f"CRITICAL DATABASE ERROR: Real MongoDB is unreachable at '{conn_uri}'. "
+                            f"CRITICAL DATABASE ERROR: Real MongoDB is unreachable at '{safe_uri}'. "
                             f"Error details: {e}. "
                             "In accordance with enterprise data protection standards, development and production "
                             "must not silently switch to temporary in-memory storage. "
@@ -293,11 +322,11 @@ class DatabaseManager:
             return cls._db
 
         target_db_name = db_name or Config.DATABASE_NAME
-        client = cls.get_client(uri)
+        is_test_db = target_db_name.endswith("_test") or "_test" in target_db_name or os.getenv("TESTING", "").lower() == "true"
+        client = cls.get_client(uri, force_mock=is_test_db)
         raw_db = client[target_db_name]
 
         # Enable file persistence only for non-test databases
-        is_test_db = target_db_name.endswith("_test") or os.getenv("TESTING", "").lower() == "true"
         use_persistence = cls._is_mock and getattr(Config, "USE_FILE_PERSISTENCE", True) and not is_test_db
 
         if use_persistence:
@@ -397,6 +426,8 @@ class DatabaseManager:
                 pass
             cls._client = None
             cls._db = None
+            cls._is_mock = False
+            cls._data_dir = None
             logger.info("MongoDB connection closed.")
 
 
