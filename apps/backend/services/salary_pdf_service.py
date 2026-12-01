@@ -171,8 +171,9 @@ class SalaryPDFService:
         pan = slip.get("pan_number", "-")
         uan = slip.get("uan_number", "-")
         pf_num = slip.get("pf_number", "-")
-        days_worked = slip.get("days_worked", 22)
-        total_days = slip.get("total_working_days", 22)
+        days_worked = slip.get("days_worked", "-")
+        total_days = slip.get("total_working_days", "-")
+        working_days_str = f"{days_worked} of {total_days}" if (days_worked != "-" and total_days != "-") else "-"
         pay_date = slip.get("payment_date", "-")
 
         info_grid = [
@@ -197,7 +198,7 @@ class SalaryPDFService:
                 Paragraph("<b>UAN / PF No:</b>", cell_bold), Paragraph(f"{uan} / {pf_num}", cell_norm),
             ],
             [
-                Paragraph("<b>Working Days:</b>", cell_bold), Paragraph(f"{days_worked} of {total_days}", cell_norm),
+                Paragraph("<b>Working Days:</b>", cell_bold), Paragraph(working_days_str, cell_norm),
                 Paragraph("<b>Payment Mode:</b>", cell_bold), Paragraph("Direct NEFT / Bank Transfer", cell_norm),
             ],
         ]

@@ -212,22 +212,22 @@ export const LeavePortal = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard
           title="Casual Leave (CL)"
-          value={`${balances?.casual_leave?.remaining ?? 6} Days`}
-          subtitle="Remaining of 12 annual days"
+          value={balances?.casual_leave?.remaining !== undefined ? `${balances.casual_leave.remaining} Days` : '—'}
+          subtitle={balances?.casual_leave ? `Remaining of ${balances.casual_leave.total ?? 0} days` : 'Not configured in DB'}
           icon={CalendarDays}
           color="blue"
         />
         <StatCard
           title="Sick Leave (SL)"
-          value={`${balances?.sick_leave?.remaining ?? 8} Days`}
-          subtitle="Remaining of 10 annual days"
+          value={balances?.sick_leave?.remaining !== undefined ? `${balances.sick_leave.remaining} Days` : '—'}
+          subtitle={balances?.sick_leave ? `Remaining of ${balances.sick_leave.total ?? 0} days` : 'Not configured in DB'}
           icon={CalendarDays}
           color="green"
         />
         <StatCard
           title="Earned Leave (EL)"
-          value={`${balances?.earned_leave?.remaining ?? 15} Days`}
-          subtitle="Accrued statutory leave balance"
+          value={balances?.earned_leave?.remaining !== undefined ? `${balances.earned_leave.remaining} Days` : '—'}
+          subtitle={balances?.earned_leave ? 'Accrued statutory leave balance' : 'Not configured in DB'}
           icon={CalendarDays}
           color="purple"
         />

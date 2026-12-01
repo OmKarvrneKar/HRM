@@ -150,6 +150,14 @@ class AssetSoftwareService:
         count = db.asset_requests.count_documents({})
         req_id = f"AST-REQ-{1001 + count}"
 
+        assigned_mgr_id = actor.get("manager_id") or actor.get("reporting_manager_id")
+        if not assigned_mgr_id:
+            mgr = db.users.find_one(
+                {"role": Role.MANAGER, "is_active": True},
+                {"employee_id": 1, "emp_id": 1}
+            )
+            assigned_mgr_id = (mgr or {}).get("employee_id") or (mgr or {}).get("emp_id")
+
         doc = {
             "request_id": req_id,
             "employee_id": actor["employee_id"],
@@ -160,22 +168,23 @@ class AssetSoftwareService:
             "justification": justification,
             "urgency": urgency,
             "status": "Pending Review",
-            "assigned_approver": actor.get("manager_id") or "MGR-1001",
-            "assigned_manager_id": actor.get("manager_id") or "MGR-1001",
+            "assigned_approver": assigned_mgr_id,
+            "assigned_manager_id": assigned_mgr_id,
             "created_at": _utc_now(),
             "updated_at": _utc_now()
         }
         db.asset_requests.insert_one(doc)
-        try:
-            NotificationService.create_notification(
-                title=f"Asset Request: {item_name}",
-                message=f"{doc['employee_name']} requested {item_name}. Please review the request.",
-                category="ASSET",
-                recipient_id=doc["assigned_manager_id"],
-                link="/dashboard/manager"
-            )
-        except Exception as exc:
-            logger.warning("Failed to notify the assigned manager about asset request %s: %s", req_id, exc)
+        if doc["assigned_manager_id"]:
+            try:
+                NotificationService.create_notification(
+                    title=f"Asset Request: {item_name}",
+                    message=f"{doc['employee_name']} requested {item_name}. Please review the request.",
+                    category="ASSET",
+                    recipient_id=doc["assigned_manager_id"],
+                    link="/dashboard/manager"
+                )
+            except Exception as exc:
+                logger.warning("Failed to notify the assigned manager about asset request %s: %s", req_id, exc)
 
         AuditService.log_action(
             actor=actor,
@@ -924,71 +933,8 @@ class PerformanceLearningService:
                 item["certificate_id"] = None
             courses_with_status.append(item)
 
-        # Baseline seed sample goals if none exist
-        if not goals:
-            sample_goals = [
-                {"goal_id": f"KRA-{employee_id}-01", "employee_id": employee_id, "title": "Quarterly Sprint Velocity & High Code Quality", "weightage": 35, "target": "Maintain <0.5 bug escape rate and 95%+ sprint commitment delivery", "progress": 88, "status": "On Track"},
-                {"goal_id": f"KRA-{employee_id}-02", "employee_id": employee_id, "title": "Enterprise System Architecture Upgrades", "weightage": 35, "target": "Execute zero-downtime database resilience & enterprise modules upgrade", "progress": 95, "status": "Exceeding Target"},
-                {"goal_id": f"KRA-{employee_id}-03", "employee_id": employee_id, "title": "Mandatory Compliance & Team Mentorship", "weightage": 30, "target": "100% on-time completion of DPDP & ISO 27001 training modules", "progress": 100, "status": "Completed"},
-            ]
-            db.kpi_goals.insert_many(sample_goals)
-            goals = sample_goals
-
-        # Query employee tasks
+        # Query real employee tasks without seeding sample/fake goals or tasks on read
         tasks = list(db.employee_tasks.find({"$or": [{"employee_id": employee_id}, {"assignee_id": employee_id}]}).sort("created_at", -1))
-        if not tasks:
-            sample_tasks = [
-                {
-                    "task_id": f"TSK-{employee_id}-01",
-                    "employee_id": employee_id,
-                    "assignee_id": employee_id,
-                    "title": "Implement Enterprise RBAC Clearance Gates",
-                    "project": "HRMS Core Platform",
-                    "priority": "High",
-                    "due_date": (datetime.now().date() + timedelta(days=7)).strftime("%Y-%m-%d"),
-                    "status": "In Progress",
-                    "description": "Implement 4-way departmental clearances for separation workflow.",
-                    "created_at": _utc_now()
-                },
-                {
-                    "task_id": f"TSK-{employee_id}-02",
-                    "employee_id": employee_id,
-                    "assignee_id": employee_id,
-                    "title": "Audit Biometric Attendance Log Synchronization",
-                    "project": "Attendance Engine",
-                    "priority": "Critical",
-                    "due_date": (datetime.now().date() + timedelta(days=3)).strftime("%Y-%m-%d"),
-                    "status": "To Do",
-                    "description": "Ensure punch-in telemetry matches server timestamp with zero deviation.",
-                    "created_at": _utc_now()
-                },
-                {
-                    "task_id": f"TSK-{employee_id}-03",
-                    "employee_id": employee_id,
-                    "assignee_id": employee_id,
-                    "title": "PoSH & DPDP Compliance Certificate Issuance",
-                    "project": "Governance & Compliance",
-                    "priority": "Medium",
-                    "due_date": (datetime.now().date() + timedelta(days=12)).strftime("%Y-%m-%d"),
-                    "status": "Completed",
-                    "description": "Issue signed digital certification on passing statutory evaluation.",
-                    "created_at": _utc_now()
-                },
-                {
-                    "task_id": f"TSK-{employee_id}-04",
-                    "employee_id": employee_id,
-                    "assignee_id": employee_id,
-                    "title": "Review Squad Sprint Work Diaries",
-                    "project": "Sprint Management",
-                    "priority": "Low",
-                    "due_date": (datetime.now().date() + timedelta(days=5)).strftime("%Y-%m-%d"),
-                    "status": "In Progress",
-                    "description": "Verify team velocity and task status updates before retrospective.",
-                    "created_at": _utc_now()
-                }
-            ]
-            db.employee_tasks.insert_many(sample_tasks)
-            tasks = sample_tasks
 
         completed_count = sum(1 for c in courses_with_status if c["status"] == "Completed")
         compliance_pct = int((completed_count / len(cls.MANDATORY_COURSES)) * 100) if cls.MANDATORY_COURSES else 100
@@ -1110,34 +1056,6 @@ class EngagementSupportService:
     def get_community_feed(cls) -> List[Dict]:
         db = get_db()
         posts = list(db.community_posts.find({}).sort("created_at", -1).limit(20))
-        if not posts:
-            seed_posts = [
-                {
-                    "post_id": "POST-101",
-                    "author_name": "Deepak S J",
-                    "author_role": "Employee / Tech Lead",
-                    "author_initial": "D",
-                    "badge": "Engineering Spotlight",
-                    "content": "Excited to announce that the AI Samrat HRMS platform has just been upgraded to enterprise-grade with automated database resilience, multi-pad notes, and 29 integrated enterprise modules! 🚀",
-                    "likes_count": 18,
-                    "liked_by": ["AS-1019", "TL-1001", "HR-1001"],
-                    "created_at": _utc_now()
-                },
-                {
-                    "post_id": "POST-102",
-                    "author_name": "Ramya",
-                    "author_role": "HR Operations Center",
-                    "author_initial": "R",
-                    "badge": "Company Milestone",
-                    "content": "Happy Birthday to all team members celebrating this month! Check out the Kudos Leaderboard and send peer appreciation points to your colleagues. 🎉",
-                    "likes_count": 24,
-                    "liked_by": ["AS-1019", "AS-1012", "MGR-1001"],
-                    "created_at": _utc_now()
-                }
-            ]
-            db.community_posts.insert_many(seed_posts)
-            posts = seed_posts
-
         return serialize_docs(posts)
 
     @classmethod
@@ -1271,22 +1189,6 @@ class EngagementSupportService:
         db = get_db()
         query = {"employee_id": employee_id} if employee_id else {}
         tickets = list(db.support_tickets.find(query).sort("created_at", -1))
-        if not tickets and employee_id:
-            # Seed sample ticket
-            seed = {
-                "ticket_id": f"TCK-{employee_id}-01",
-                "employee_id": employee_id,
-                "category": "Hardware & Peripherals",
-                "subject": "Secondary 4K Monitor Display Cable Request",
-                "description": "Requesting an extra USB-C to DisplayPort cable for the dual monitor workstation setup.",
-                "priority": "Medium",
-                "status": "Resolved",
-                "resolution_notes": "Cable provided by IT Helpdesk Floor 2.",
-                "created_at": _utc_now() - timedelta(days=2),
-                "resolved_at": _utc_now() - timedelta(days=1)
-            }
-            db.support_tickets.insert_one(seed)
-            tickets = [seed]
         return serialize_docs(tickets)
 
     @classmethod
@@ -1397,6 +1299,13 @@ class EngagementSupportService:
 
         count = db.expense_claims.count_documents({})
         claim_id = f"EXP-{1001 + count}"
+        assigned_mgr_id = actor.get("manager_id") or actor.get("reporting_manager_id")
+        if not assigned_mgr_id:
+            mgr = db.users.find_one(
+                {"role": Role.MANAGER, "is_active": True},
+                {"employee_id": 1, "emp_id": 1}
+            )
+            assigned_mgr_id = (mgr or {}).get("employee_id") or (mgr or {}).get("emp_id")
         doc = {
             "claim_id": claim_id,
             "employee_id": actor["employee_id"],
@@ -1408,72 +1317,27 @@ class EngagementSupportService:
             "total_amount": round(total, 2),
             "currency": "INR",
             "status": "Submitted",
-            "assigned_manager_id": actor.get("manager_id") or "MGR-1001",
+            "assigned_manager_id": assigned_mgr_id,
             "created_at": _utc_now()
         }
         db.expense_claims.insert_one(doc)
-        try:
-            NotificationService.create_notification(
-                title=f"Expense Claim Submitted: {claim_id}",
-                message=f"{doc['employee_name']} submitted an expense claim of INR {doc['total_amount']:.2f} for manager review.",
-                category="EXPENSE",
-                recipient_id=doc["assigned_manager_id"],
-                link="/dashboard/manager"
-            )
-        except Exception as exc:
-            logger.warning("Failed to notify manager about expense claim %s: %s", claim_id, exc)
+        if doc["assigned_manager_id"]:
+            try:
+                NotificationService.create_notification(
+                    title=f"Expense Claim Submitted: {claim_id}",
+                    message=f"{doc['employee_name']} submitted an expense claim of INR {doc['total_amount']:.2f} for manager review.",
+                    category="EXPENSE",
+                    recipient_id=doc["assigned_manager_id"],
+                    link="/dashboard/manager"
+                )
+            except Exception as exc:
+                logger.warning("Failed to notify manager about expense claim %s: %s", claim_id, exc)
         return serialize_doc(doc), None
 
     @classmethod
     def get_company_policy_vault(cls) -> List[Dict]:
         db = get_db()
         policies = list(db.company_policies.find({}))
-        if not policies:
-            default_policies = [
-                {
-                    "policy_id": "POL-WFH-01",
-                    "title": "Hybrid & Remote Work Architecture Policy 2026",
-                    "category": "Workplace Governance",
-                    "version": "v3.2",
-                    "effective_date": "2026-04-01",
-                    "summary": "Governs progressive WFA, MHL, and neutral-gender emergency permissions with automated manager approval routing.",
-                    "content": "Official policy regarding remote work and hybrid working days.",
-                    "download_url": "/api/policies/download/wfh"
-                },
-                {
-                    "policy_id": "POL-POSH-02",
-                    "title": "Prevention of Sexual Harassment (PoSH) Statutory Guidelines",
-                    "category": "Statutory & Legal",
-                    "version": "v4.0",
-                    "effective_date": "2026-01-01",
-                    "summary": "Mandatory workplace safety, Internal Committee composition, confidential reporting mechanisms, and 24h SLA guarantees.",
-                    "content": "Guidelines and statutory standards under PoSH regulations.",
-                    "download_url": "/api/policies/download/posh"
-                },
-                {
-                    "policy_id": "POL-EXP-03",
-                    "title": "Travel & Official Expense Reimbursement Policy",
-                    "category": "Finance & Operations",
-                    "version": "v2.5",
-                    "effective_date": "2026-06-01",
-                    "summary": "Daily subsistence allowances, travel class limits, client dinner protocol, and fast-track 5-day bank disbursement.",
-                    "content": "Reimbursement procedures, limits, and submission timelines.",
-                    "download_url": "/api/policies/download/expenses"
-                },
-                {
-                    "policy_id": "POL-SEC-04",
-                    "title": "Information Security, DPDP Act & Clean Desk Standards",
-                    "category": "Cybersecurity & Compliance",
-                    "version": "v5.1",
-                    "effective_date": "2026-05-15",
-                    "summary": "Mandatory 2FA authentication, endpoint encryption, restricted data movement, and privacy rights under DPDP 2023.",
-                    "content": "Compliance requirements, cyber defense, and DPDP mandates.",
-                    "download_url": "/api/policies/download/infosec"
-                }
-            ]
-            for p in default_policies:
-                db.company_policies.insert_one(p)
-            policies = default_policies
         return serialize_docs(policies)
 
     @classmethod
@@ -1814,21 +1678,30 @@ class SeparationService:
         user = db.users.find_one({"employee_id": employee_id})
         resignation = db.resignations.find_one({"employee_id": employee_id})
 
-        # Calculate exact tenure
-        doj_str = (user.get("date_of_joining") or "2024-06-01") if user else "2024-06-01"
-        try:
-            doj = datetime.strptime(doj_str, "%Y-%m-%d").date()
-        except ValueError:
-            doj = datetime(2024, 6, 1).date()
+        # Calculate tenure only from stored joining_date without fabricating a fallback date
+        doj_str = (user.get("joining_date") or user.get("date_of_joining") or "").strip() if user else ""
+        doj = None
+        if doj_str:
+            for fmt in ("%Y-%m-%d", "%d-%m-%Y"):
+                try:
+                    doj = datetime.strptime(doj_str, fmt).date()
+                    break
+                except ValueError:
+                    continue
 
-        today = datetime.now().date()
-        total_days = max(1, (today - doj).days)
-        years = total_days // 365
-        rem_days = total_days % 365
-        months = rem_days // 30
-        days = rem_days % 30
-
-        tenure_display = f"{years} Year(s), {months} Month(s), {days} Day(s)"
+        if doj is not None:
+            today = datetime.now().date()
+            total_days = max(1, (today - doj).days)
+            years = total_days // 365
+            rem_days = total_days % 365
+            months = rem_days // 30
+            days = rem_days % 30
+            tenure_display = f"{years} Year(s), {months} Month(s), {days} Day(s)"
+        else:
+            doj_str = None
+            total_days = 0
+            years = months = days = 0
+            tenure_display = "Not Configured"
 
         if resignation:
             res_doc = serialize_doc(resignation)
@@ -1928,23 +1801,30 @@ class SeparationService:
         }
         db.resignations.insert_one(doc)
 
-        # Notify Reporting Manager & HR
+        # Notify Reporting Manager & active HR from database (no hardcoded fallback IDs)
         try:
-            rep_mgr = actor.get("reporting_manager_id") or "MGR-001"
-            NotificationService.send_notification(
-                user_id=rep_mgr,
-                title=f"Resignation Notice: {actor.get('full_name', emp_id)}",
-                message=f"{actor.get('full_name', emp_id)} ({actor.get('department')}) has submitted formal resignation with proposed LWD {requested_lwd}.",
-                category="SEPARATION",
-                link="/exit-tenure"
-            )
-            NotificationService.send_notification(
-                user_id="HR-001",
-                title=f"Separation Case Initiated: {actor.get('full_name', emp_id)}",
-                message=f"New exit request initiated by {actor.get('full_name', emp_id)}. Reason: {reason}.",
-                category="SEPARATION",
-                link="/exit-tenure"
-            )
+            rep_mgr = actor.get("reporting_manager_id") or actor.get("manager_id")
+            if not rep_mgr:
+                mgr_doc = db.users.find_one({"role": Role.MANAGER, "is_active": True}, {"employee_id": 1, "emp_id": 1})
+                rep_mgr = (mgr_doc or {}).get("employee_id") or (mgr_doc or {}).get("emp_id")
+            if rep_mgr:
+                NotificationService.send_notification(
+                    user_id=rep_mgr,
+                    title=f"Resignation Notice: {actor.get('full_name', emp_id)}",
+                    message=f"{actor.get('full_name', emp_id)} ({actor.get('department')}) has submitted formal resignation with proposed LWD {requested_lwd}.",
+                    category="SEPARATION",
+                    link="/exit-tenure"
+                )
+            hr_doc = db.users.find_one({"role": Role.HR, "is_active": True}, {"employee_id": 1, "emp_id": 1})
+            hr_id = (hr_doc or {}).get("employee_id") or (hr_doc or {}).get("emp_id")
+            if hr_id:
+                NotificationService.send_notification(
+                    user_id=hr_id,
+                    title=f"Separation Case Initiated: {actor.get('full_name', emp_id)}",
+                    message=f"New exit request initiated by {actor.get('full_name', emp_id)}. Reason: {reason}.",
+                    category="SEPARATION",
+                    link="/exit-tenure"
+                )
         except Exception as e:
             logger.warning(f"Failed to dispatch resignation notifications: {e}")
 
@@ -2038,8 +1918,6 @@ class SeparationService:
     @classmethod
     def get_all_resignations(cls, actor: dict) -> List[Dict]:
         db = get_db()
-        # Clean any legacy dummy sample resignations if present
-        db.resignations.delete_many({"resignation_id": "RES-1001"})
 
         role = actor.get("role", "").lower()
         if role in (Role.ADMIN, Role.HR, "admin", "hr", "hr_manager", "organization"):
@@ -2069,43 +1947,6 @@ class RecruitmentTalentService:
         db = get_db()
         query = {"interviewer_id": interviewer_id} if interviewer_id else {}
         cards = list(db.interview_scorecards.find(query).sort("created_at", -1))
-        if not cards:
-            seed = [
-                {
-                    "scorecard_id": "SCR-101",
-                    "candidate_name": "Aditya Varma",
-                    "candidate_email": "aditya.v@gmail.com",
-                    "position": "Senior Backend Architect (Python/Distributed Systems)",
-                    "round_name": "Round 2: System Design & Resilience",
-                    "interviewer_id": "AS-1019",
-                    "interviewer_name": "Deepak S J",
-                    "technical_rating": 4.8,
-                    "problem_solving_rating": 4.5,
-                    "culture_fit_rating": 5.0,
-                    "overall_score": 4.8,
-                    "recommendation": "Strong Hire",
-                    "feedback": "Deep expertise in MongoDB sharding, microservices architecture, and clean Flask modular design.",
-                    "created_at": _utc_now() - timedelta(days=3)
-                },
-                {
-                    "scorecard_id": "SCR-102",
-                    "candidate_name": "Meera Krishnan",
-                    "candidate_email": "meera.k@gmail.com",
-                    "position": "Frontend UI/UX Specialist (Bootstrap 5 & Micro-interactions)",
-                    "round_name": "Round 1: Practical Frontend Coding",
-                    "interviewer_id": "TL-1001",
-                    "interviewer_name": "Kavita Nair",
-                    "technical_rating": 4.2,
-                    "problem_solving_rating": 4.0,
-                    "culture_fit_rating": 4.5,
-                    "overall_score": 4.2,
-                    "recommendation": "Hire",
-                    "feedback": "Strong command of accessible UI tokens, CSS responsive grids, and clean DOM manipulation.",
-                    "created_at": _utc_now() - timedelta(days=1)
-                }
-            ]
-            db.interview_scorecards.insert_many(seed)
-            cards = seed
         return serialize_docs(cards)
 
     @classmethod
@@ -2150,24 +1991,7 @@ class RecruitmentTalentService:
     def get_ats_pipeline(cls) -> Dict[str, Any]:
         db = get_db()
         candidates = list(db.ats_candidates.find({}).sort("match_score", -1))
-        if not candidates:
-            seed = [
-                {"candidate_id": "CAN-01", "name": "Aditya Varma", "role": "Senior Backend Architect", "experience_years": 7.5, "match_score": 94, "stage": "Offer Extended", "skills": ["Python", "Flask", "MongoDB", "Distributed Systems", "Docker"]},
-                {"candidate_id": "CAN-02", "name": "Meera Krishnan", "role": "Frontend UI/UX Specialist", "experience_years": 4.5, "match_score": 89, "stage": "Technical Interview", "skills": ["Bootstrap 5", "JavaScript", "HTML5", "CSS3", "Figma"]},
-                {"candidate_id": "CAN-03", "name": "Rohan Deshmukh", "role": "DevOps & Cloud Engineer", "experience_years": 5.0, "match_score": 85, "stage": "Screening", "skills": ["Kubernetes", "AWS", "Terraform", "CI/CD", "Linux"]},
-                {"candidate_id": "CAN-04", "name": "Pooja Hegde", "role": "Quality Assurance Automation Lead", "experience_years": 6.0, "match_score": 78, "stage": "Applied", "skills": ["Pytest", "Selenium", "Playwright", "API Testing"]}
-            ]
-            db.ats_candidates.insert_many(seed)
-            candidates = seed
-
         mrf_reqs = list(db.mrf_requisitions.find({}).sort("created_at", -1))
-        if not mrf_reqs:
-            seed_mrf = [
-                {"mrf_id": "MRF-2026-01", "department": "AI & Engineering", "title": "Staff Cloud Architect", "headcount": 2, "budget_ctc": "₹28L – ₹35L", "justification": "Scale multi-tenant HRMS cluster & real-time telemetry", "status": "Approved", "initiator": "Vikramaditya Roy", "created_at": _utc_now()},
-                {"mrf_id": "MRF-2026-02", "department": "Product & Design", "title": "Lead UI Systems Designer", "headcount": 1, "budget_ctc": "₹18L – ₹24L", "justification": "Design token standardization across web and mobile", "status": "Pending HR", "initiator": "Kavita Nair", "created_at": _utc_now()}
-            ]
-            db.mrf_requisitions.insert_many(seed_mrf)
-            mrf_reqs = seed_mrf
 
         return {
             "candidates": serialize_docs(candidates),
@@ -2322,21 +2146,50 @@ class SecureDocumentViewerService:
         if not emp:
             return {"error": f"Employee '{target_employee_id}' not found."}
 
-        # Redact Aadhaar & Bank Accounts for strict DPDP 2023 compliance
-        raw_aadhaar = str(emp.get("aadhaar_number") or "987654321234")
-        masked_aadhaar = f"XXXX-XXXX-{raw_aadhaar[-4:]}"
+        # Redact only stored Aadhaar, PAN, and Bank numbers; never fabricate fallback identifiers
+        salary_info = emp.get("salary_info") if isinstance(emp.get("salary_info"), dict) else {}
+        raw_aadhaar = str(emp.get("aadhaar_number") or "").strip()
+        raw_pan = str(emp.get("pan_number") or salary_info.get("pan_number") or "").strip()
+        raw_bank = str(emp.get("bank_account_number") or salary_info.get("account_number") or "").strip()
+        edu_details = str(emp.get("education_credentials") or "").strip()
 
-        raw_pan = str(emp.get("pan_number") or "ABCDE1234F")
-        masked_pan = f"{raw_pan[:2]}XXX{raw_pan[-2:]}"
-
-        raw_bank = str(emp.get("bank_account_number") or "918237465012")
-        masked_bank = f"XXXXXXXX{raw_bank[-4:]}"
+        masked_pan = f"{raw_pan[:2]}XXX{raw_pan[-2:]}" if len(raw_pan) >= 4 else ("Redacted" if raw_pan else "Not Configured")
+        masked_aadhaar = f"XXXX-XXXX-{raw_aadhaar[-4:]}" if len(raw_aadhaar) >= 4 else ("Redacted" if raw_aadhaar else "Not Configured")
+        masked_bank = f"XXXXXXXX{raw_bank[-4:]}" if len(raw_bank) >= 4 else ("Redacted" if raw_bank else "Not Configured")
 
         docket_records = [
-            {"doc_type": "PAN Card (Identity Verification)", "doc_number": masked_pan, "verification_status": "Verified by NSDL", "verified_date": "2024-06-05", "preview_type": "pdf", "file_name": f"PAN_{target_employee_id}.pdf"},
-            {"doc_type": "Aadhaar Card (UIDAI Redacted)", "doc_number": masked_aadhaar, "verification_status": "Masked e-Aadhaar Verified", "verified_date": "2024-06-05", "preview_type": "pdf", "file_name": f"Aadhaar_Redacted_{target_employee_id}.pdf"},
-            {"doc_type": "Bank Passbook / Cancelled Cheque", "doc_number": masked_bank, "verification_status": "Penny Drop Bank Verified", "verified_date": "2024-06-06", "preview_type": "image", "file_name": f"Cancelled_Cheque_{target_employee_id}.png"},
-            {"doc_type": "Degree / Educational Credentials", "doc_number": "B.Tech / MCA Verified", "verification_status": "Background Checked (Green)", "verified_date": "2024-06-10", "preview_type": "pdf", "file_name": f"Degree_Cert_{target_employee_id}.pdf"}
+            {
+                "doc_type": "PAN Card (Identity Verification)",
+                "doc_number": masked_pan,
+                "verification_status": "On File (Redacted)" if raw_pan else "Not Configured",
+                "verified_date": emp.get("pan_verified_date"),
+                "preview_type": "pdf",
+                "file_name": f"PAN_{target_employee_id}.pdf" if raw_pan else None,
+            },
+            {
+                "doc_type": "Aadhaar Card (UIDAI Redacted)",
+                "doc_number": masked_aadhaar,
+                "verification_status": "On File (Redacted)" if raw_aadhaar else "Not Configured",
+                "verified_date": emp.get("aadhaar_verified_date"),
+                "preview_type": "pdf",
+                "file_name": f"Aadhaar_Redacted_{target_employee_id}.pdf" if raw_aadhaar else None,
+            },
+            {
+                "doc_type": "Bank Passbook / Cancelled Cheque",
+                "doc_number": masked_bank,
+                "verification_status": "On File (Redacted)" if raw_bank else "Not Configured",
+                "verified_date": emp.get("bank_verified_date"),
+                "preview_type": "image",
+                "file_name": f"Bank_Record_{target_employee_id}.png" if raw_bank else None,
+            },
+            {
+                "doc_type": "Degree / Educational Credentials",
+                "doc_number": edu_details or "Not Configured",
+                "verification_status": "On File" if edu_details else "Not Configured",
+                "verified_date": emp.get("education_verified_date"),
+                "preview_type": "pdf",
+                "file_name": f"Degree_Cert_{target_employee_id}.pdf" if edu_details else None,
+            },
         ]
 
         return {
@@ -2360,7 +2213,7 @@ class SecureDocumentViewerService:
         if doc_query:
             dq = doc_query.lower()
             for r in records:
-                if dq in r.get("doc_type", "").lower() or dq in r.get("file_name", "").lower():
+                if dq in (r.get("doc_type") or "").lower() or dq in (r.get("file_name") or "").lower():
                     matched = r
                     break
 
@@ -2371,7 +2224,7 @@ class SecureDocumentViewerService:
             </div>
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-mono">{matched.get('verification_status')}</span>
-                <span class="badge bg-light text-dark border font-mono">Verified: {matched.get('verified_date')}</span>
+                <span class="badge bg-light text-dark border font-mono">Verified: {matched.get('verified_date') or 'Pending'}</span>
             </div>
             <div class="text-center my-4 py-2">
                 <i class="bi bi-file-earmark-lock2 text-primary display-4"></i>
@@ -2381,7 +2234,7 @@ class SecureDocumentViewerService:
             </div>
             <div class="border-top pt-3 d-flex justify-content-between align-items-center">
                 <small class="text-success"><i class="bi bi-shield-fill-check me-1"></i>DPDP Act 2023 Redacted &amp; Protected</small>
-                <span class="badge bg-dark font-mono">{matched.get('file_name')}</span>
+                <span class="badge bg-dark font-mono">{matched.get('file_name') or 'Not Uploaded'}</span>
             </div>
         </div>
         """
@@ -2478,66 +2331,6 @@ class EnterpriseMailboxService:
             query["$and"].append({"sender_id": emp_id})
 
         mails = list(db.official_mailbox.find(query).sort("created_at", -1))
-        if not mails and folder == "all":
-            # Seed foundational corporate letters for this user
-            seed = [
-                {
-                    "mail_id": f"MAIL-{emp_id}-01",
-                    "recipient_id": emp_id,
-                    "recipient_name": user.get("full_name", emp_id),
-                    "sender_name": "Executive HR Directorate",
-                    "sender_title": "Head of People Operations",
-                    "category": "OFFICIAL_LETTER",
-                    "subject": "Official Letter of Employment & Standard Compensation Annexure",
-                    "ref_no": f"AIS/HR/OFF/{emp_id}/2026",
-                    "date": "2026-01-15",
-                    "preview": "We are pleased to confirm your appointment at AI Samrat HRMS. Please retain this official docket for regulatory and statutory records.",
-                    "content": f"Dear {user.get('full_name', emp_id)},\n\nWe are pleased to formally confirm your continuous tenure and employment terms at AI Samrat Technologies. Your position is categorized under the standard enterprise engineering cadre with all associated statutory benefits (PF, ESI, Gratuity, Health Coverage).\n\nThis communication constitutes an official company record and remains verified under our central digital credentials repository.",
-                    "read_by": [emp_id],
-                    "is_confidential": True,
-                    "has_attachment": True,
-                    "attachment_name": f"Appointment_Contract_{emp_id}.pdf",
-                    "created_at": _utc_now() - timedelta(days=60)
-                },
-                {
-                    "mail_id": f"MAIL-{emp_id}-02",
-                    "recipient_id": emp_id,
-                    "recipient_name": user.get("full_name", emp_id),
-                    "sender_name": "Corporate Payroll Cell",
-                    "sender_title": "Chief Financial Controller",
-                    "category": "PAYSLIP_STATUTORY",
-                    "subject": "Monthly Compensation Statement & Statutory Deduction Advice (October 2026)",
-                    "ref_no": f"AIS/PAY/2026-10/{emp_id}",
-                    "date": "2026-10-31",
-                    "preview": "Your electronic salary statement for the payroll period October 2026 is published. Statutory deductions: PF 12%, ESI, PT.",
-                    "content": f"Dear {user.get('full_name', emp_id)},\n\nYour net monthly remuneration for October 2026 has been credited via direct NEFT transaction to your registered salary account. Provident Fund (PF) and Professional Tax (PT) contributions have been remitted to statutory authorities.\n\nYou may view or download your password-protected Form 16 / Payslip directly from this official docket.",
-                    "read_by": [emp_id],
-                    "is_confidential": True,
-                    "has_attachment": True,
-                    "attachment_name": f"Payslip_Oct2026_{emp_id}.pdf",
-                    "created_at": _utc_now() - timedelta(days=7)
-                },
-                {
-                    "mail_id": f"MAIL-{emp_id}-03",
-                    "recipient_id": "ALL",
-                    "recipient_group": "ALL_EMPLOYEES",
-                    "sender_name": "Office of Chief Information Security Officer (CISO)",
-                    "sender_title": "CISO & Compliance Head",
-                    "category": "ADMIN_MEMO",
-                    "subject": "Mandatory Directive: Annual Information Security, ISO 27001 & DPDP Act Compliance",
-                    "ref_no": "AIS/SEC/CIRC/2026-04",
-                    "date": "2026-11-01",
-                    "preview": "All employees must complete mandatory compliance refresher modules and observe clean desk and strict credential isolation policies.",
-                    "content": "To All Personnel,\n\nIn accordance with ISO/IEC 27001:2022 standards and the Digital Personal Data Protection (DPDP) Act 2023, all employees are reminded to uphold zero-trust principles. Do not share credentials, avoid unencrypted transmission of customer identifiers, and report any suspicious activities directly via the Feedback/Triage portal.\n\nMandatory compliance coursework is available under the Training & Performance portal.",
-                    "read_by": [emp_id],
-                    "is_confidential": False,
-                    "has_attachment": False,
-                    "attachment_name": None,
-                    "created_at": _utc_now() - timedelta(days=6)
-                }
-            ]
-            db.official_mailbox.insert_many(seed)
-            mails = seed
 
         unread_count = sum(1 for m in mails if emp_id not in m.get("read_by", []))
 

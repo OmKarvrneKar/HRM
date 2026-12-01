@@ -1,4 +1,5 @@
 import os
+import sys
 import shutil
 import logging
 from datetime import datetime, timezone
@@ -11,6 +12,11 @@ from pymongo.database import Database
 from config import Config
 
 logger = logging.getLogger(__name__)
+
+
+def _is_pytest_process() -> bool:
+    """Detects active pytest execution so tests stay isolated from live Atlas and local prod files."""
+    return ("pytest" in sys.modules) or bool(os.getenv("PYTEST_CURRENT_TEST"))
 
 
 def mask_mongo_uri(uri: str | None) -> str:
@@ -249,10 +255,17 @@ class DatabaseManager:
 
     @classmethod
     def get_client(cls, uri: str = None, force_mock: bool = None) -> MongoClient:
+        conn_uri = uri or Config.MONGODB_URI
+        safe_uri = mask_mongo_uri(conn_uri)
+        in_pytest = _is_pytest_process()
+        is_test_env = os.getenv("TESTING", "").lower() == "true" or (uri is not None and "_test" in str(uri))
+        use_mock = bool(Config.USE_MOCK_DB or force_mock or in_pytest or is_test_env)
+
+        if cls._client is not None and use_mock and not cls._is_mock:
+            cls._client = None
+            cls._db = None
+
         if cls._client is None:
-            conn_uri = uri or Config.MONGODB_URI
-            safe_uri = mask_mongo_uri(conn_uri)
-            use_mock = Config.USE_MOCK_DB if force_mock is None else bool(force_mock or Config.USE_MOCK_DB)
             if not use_mock:
                 try:
                     logger.info("Connecting to MongoDB at: %s", safe_uri)
@@ -279,7 +292,7 @@ class DatabaseManager:
                     logger.info("MongoDB connected successfully.")
                 except Exception as e:
                     allow_fallback = Config.USE_MOCK_DB or os.getenv("ALLOW_MOCK_FALLBACK", "true").lower() in ("true", "1", "yes")
-                    is_test = os.getenv("TESTING", "").lower() == "true" or (uri and "_test" in str(uri))
+                    is_test = is_test_env or in_pytest
                     
                     if allow_fallback or is_test:
                         logger.warning(
@@ -304,7 +317,7 @@ class DatabaseManager:
                         raise ConnectionError(err_msg) from e
             else:
                 # Mock DB is explicitly configured; enforce persistent disk storage if not testing
-                is_test = os.getenv("TESTING", "").lower() == "true"
+                is_test = is_test_env or in_pytest
                 if not is_test and not getattr(Config, "USE_FILE_PERSISTENCE", True):
                     raise RuntimeError(
                         "Configuration Error: In-memory mock database without file persistence is forbidden "
@@ -317,17 +330,30 @@ class DatabaseManager:
 
     @classmethod
     def get_db(cls, db_name: str = None, uri: str = None):
+        in_pytest = _is_pytest_process()
+        if cls._db is not None and in_pytest and not cls._is_mock:
+            cls._db = None
+            cls._client = None
+
         # Match original behavior: preserve currently active DB if db_name is None or already matches
         if cls._db is not None and (db_name is None or getattr(cls._db, "name", None) == db_name):
             return cls._db
 
         target_db_name = db_name or Config.DATABASE_NAME
         is_test_db = target_db_name.endswith("_test") or "_test" in target_db_name or os.getenv("TESTING", "").lower() == "true"
-        client = cls.get_client(uri, force_mock=is_test_db)
+        client = cls.get_client(uri, force_mock=(is_test_db or in_pytest))
         raw_db = client[target_db_name]
 
-        # Enable file persistence only for non-test databases
-        use_persistence = cls._is_mock and getattr(Config, "USE_FILE_PERSISTENCE", True) and not is_test_db
+        # Enable file persistence only for non-test databases and never on workspace prod storage during pytest
+        prod_storage_dir = (Path(Config.BASE_DIR) / "data" / "storage" / "office_hrm").resolve()
+        resolved_db_dir = Path(cls.get_storage_details(target_db_name)["resolved_db_dir"]).resolve()
+        touches_prod_storage = resolved_db_dir == prod_storage_dir
+        use_persistence = (
+            cls._is_mock
+            and getattr(Config, "USE_FILE_PERSISTENCE", True)
+            and not is_test_db
+            and not (in_pytest and touches_prod_storage)
+        )
 
         if use_persistence:
             cls.log_active_storage(target_db_name)

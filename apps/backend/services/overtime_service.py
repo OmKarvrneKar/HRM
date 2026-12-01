@@ -312,7 +312,11 @@ class OvertimeService:
 
     @classmethod
     def seed_default_overtime_data(cls):
-        """Seeds realistic overtime requests matching the Tiimi SaaS HRM design screenshot."""
+        """Legacy helper blocked outside isolated mock/test contexts to prevent fake overtime records."""
+        from config import Config
+        from database.connection import DatabaseManager
+        if Config.is_production() or not DatabaseManager.is_mock():
+            raise RuntimeError("seed_default_overtime_data is disabled outside isolated mock/test environments.")
         db = get_db()
         if db.overtime_requests.count_documents({}) >= 8:
             return

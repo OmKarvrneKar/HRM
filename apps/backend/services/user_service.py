@@ -736,10 +736,6 @@ class UserService:
             for k, v in existing.items():
                 if v is not None:
                     comp[k] = v
-            banking = get_default_banking_info(emp_id, role)
-            for bk, bv in banking.items():
-                if not comp.get(bk):
-                    comp[bk] = bv
             comp["configured"] = True
             return comp
 
@@ -810,52 +806,7 @@ class UserService:
             if formatted:
                 return formatted
 
-        emp_id = user.get("employee_id", "")
-        if emp_id in DEFAULT_USER_SKILLS:
-            return [dict(x) for x in DEFAULT_USER_SKILLS[emp_id]]
-
-        dept = (user.get("department") or "").lower()
-        role = user.get("role", Role.EMPLOYEE)
-
-        if "eng" in dept or "dev" in dept:
-            return [
-                {"name": "Python", "level": "Expert"},
-                {"name": "REST APIs", "level": "Advanced"},
-                {"name": "SQL & Databases", "level": "Advanced"},
-                {"name": "Git & CI/CD", "level": "Proficient"},
-                {"name": "System Architecture", "level": "Proficient"}
-            ]
-        elif "qa" in dept or "quality" in dept or "test" in dept:
-            return [
-                {"name": "Test Automation", "level": "Expert"},
-                {"name": "Pytest", "level": "Advanced"},
-                {"name": "API Testing", "level": "Advanced"},
-                {"name": "Selenium", "level": "Proficient"},
-                {"name": "JIRA & Agile", "level": "Advanced"}
-            ]
-        elif "design" in dept or "ui" in dept or "ux" in dept:
-            return [
-                {"name": "UI/UX Design", "level": "Expert"},
-                {"name": "Figma", "level": "Expert"},
-                {"name": "User Research", "level": "Advanced"},
-                {"name": "Wireframing", "level": "Advanced"},
-                {"name": "Design Systems", "level": "Advanced"}
-            ]
-        elif role in (Role.HR, Role.HR_MANAGER):
-            return [
-                {"name": "HR Policy & Compliance", "level": "Expert"},
-                {"name": "Talent Acquisition", "level": "Advanced"},
-                {"name": "Employee Relations", "level": "Advanced"},
-                {"name": "Payroll Administration", "level": "Proficient"},
-                {"name": "Conflict Resolution", "level": "Proficient"}
-            ]
-        else:
-            return [
-                {"name": "Problem Solving", "level": "Advanced"},
-                {"name": "Team Collaboration", "level": "Advanced"},
-                {"name": "Project Coordination", "level": "Proficient"},
-                {"name": "Communication", "level": "Proficient"}
-            ]
+        return []
 
     @classmethod
     def add_user_skill(cls, actor: dict, target_employee_id: str, skill_name: str, level: str = "Proficient") -> tuple[list | None, str | None]:
@@ -976,12 +927,12 @@ class UserService:
         components = calculate_salary_components(ctc_annual)
 
         current_salary = cls.get_salary_info(target_user)
-        bank_name = salary_data.get("bank_name") or current_salary.get("bank_name", "State Bank of India")
-        account_number = salary_data.get("account_number") or current_salary.get("account_number", "••••••••1001")
-        ifsc_code = salary_data.get("ifsc_code") or current_salary.get("ifsc_code", "SBIN0008472")
-        pan_number = salary_data.get("pan_number") or current_salary.get("pan_number", "•••••100K")
-        pf_number = salary_data.get("pf_number") or current_salary.get("pf_number", "KN/BNG/0048291/000/1001")
-        uan_number = salary_data.get("uan_number") or current_salary.get("uan_number", "100984711001")
+        bank_name = salary_data.get("bank_name") or current_salary.get("bank_name") or ""
+        account_number = salary_data.get("account_number") or current_salary.get("account_number") or ""
+        ifsc_code = salary_data.get("ifsc_code") or current_salary.get("ifsc_code") or ""
+        pan_number = salary_data.get("pan_number") or current_salary.get("pan_number") or ""
+        pf_number = salary_data.get("pf_number") or current_salary.get("pf_number") or ""
+        uan_number = salary_data.get("uan_number") or current_salary.get("uan_number") or ""
 
         components.update({
             "bank_name": bank_name,
@@ -1018,31 +969,29 @@ class UserService:
         user_copy["skills"] = cls.get_user_skills(user)
         user_copy["salary_slips"] = cls.get_salary_slips(user, count=6)
 
-        # Tiimi SaaS HRM Profile Demographics & Meta
-        fn = user.get("full_name") or user.get("name") or "Team Member"
-        user_copy["gender"] = user.get("gender") or "Male"
-        user_copy["marital_status"] = user.get("marital_status") or "Single"
-        user_copy["religion"] = user.get("religion") or "General"
-        user_copy["place_of_birth"] = user.get("place_of_birth") or "Bengaluru"
-        user_copy["birthdate"] = user.get("dob") or user.get("date_of_birth") or "06 March 1997"
-        user_copy["blood_type"] = user.get("blood_type") or "B+"
-        user_copy["age"] = user.get("age") or 25
-        
+        # Return only stored profile fields; never fabricate placeholder PII/demographics
+        user_copy["gender"] = user.get("gender") or ""
+        user_copy["marital_status"] = user.get("marital_status") or ""
+        user_copy["religion"] = user.get("religion") or ""
+        user_copy["place_of_birth"] = user.get("place_of_birth") or ""
+        user_copy["birthdate"] = user.get("dob") or user.get("date_of_birth") or ""
+        user_copy["blood_type"] = user.get("blood_type") or ""
+        user_copy["age"] = user.get("age")
+
         # Contacts & Addresses
-        user_copy["phone_number"] = user.get("phone_number") or user.get("contact") or "+91 98765 43210"
-        user_copy["other_contact"] = user.get("emergency_contact") or user.get("other_contact") or "Not Provided"
-        user_copy["residential_address"] = user.get("residential_address") or user.get("address") or "4517 Washington Ave. Manchester, Kentucky 39495"
-        user_copy["citizen_id_address"] = user.get("citizen_id_address") or user.get("permanent_address") or "2715 Ash Dr. San Jose, South Dakota 83475"
-        user_copy["notes"] = user.get("notes") or f"{fn} has been a valuable member of the team and brings great energy to creative discussions. With some additional focus on data analysis and prioritization, manager believe they can take their work to the next level."
-        
+        user_copy["phone_number"] = user.get("phone_number") or user.get("contact") or ""
+        user_copy["other_contact"] = user.get("emergency_contact") or user.get("other_contact") or ""
+        user_copy["residential_address"] = user.get("residential_address") or user.get("address") or ""
+        user_copy["citizen_id_address"] = user.get("citizen_id_address") or user.get("permanent_address") or ""
+        user_copy["notes"] = user.get("notes") or ""
+
         # Employment Overview
-        role_label = user.get("role", "employee").capitalize()
-        user_copy["job_role"] = user.get("designation") or "Project Specialist"
-        user_copy["job_level"] = user.get("job_level") or ("Managerial" if user.get("role") in ("manager", "tl", "admin") else "Associate")
-        user_copy["employment_status"] = user.get("employment_status") or "Fulltime"
-        user_copy["date_started"] = user.get("joining_date") or "2022-Current (2 Years)"
-        user_copy["tags"] = user.get("tags") or ["Core Contributor", "Enterprise", user.get("department", "Engineering")]
-        user_copy["last_clocked_in"] = "A few seconds ago"
-        user_copy["last_messaged"] = "2 Days ago"
+        user_copy["job_role"] = user.get("designation") or ""
+        user_copy["job_level"] = user.get("job_level") or ""
+        user_copy["employment_status"] = user.get("employment_status") or user.get("status") or ""
+        user_copy["date_started"] = user.get("joining_date") or ""
+        user_copy["tags"] = user.get("tags") or []
+        user_copy["last_clocked_in"] = user.get("last_clocked_in")
+        user_copy["last_messaged"] = user.get("last_messaged")
 
         return user_copy

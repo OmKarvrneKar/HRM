@@ -71,15 +71,15 @@ export const TeamDirectoryView = () => {
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard
           title="Total Master Records"
-          value={users.length || 50}
-          subtitle="Genuine database profiles"
+          value={users.length}
+          subtitle="Registered database profiles"
           icon={Users}
           color="blue"
         />
         <StatCard
           title="Verified Workforce"
           value={`${verifiedCount} Verified`}
-          subtitle="34 Interns + 4 Leadership"
+          subtitle="Verified company accounts"
           icon={ShieldCheck}
           color="green"
         />

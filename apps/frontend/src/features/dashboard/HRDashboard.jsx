@@ -66,7 +66,7 @@ export const HRDashboard = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total Workforce"
-          value={users.length || 38}
+          value={users.length}
           subtitle="Real active employees & interns"
           icon={Users}
           color="blue"

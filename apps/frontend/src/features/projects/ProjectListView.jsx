@@ -82,29 +82,37 @@ export const ProjectListView = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          title="Active Projects"
-          value={projects.length}
-          subtitle="Currently ongoing engineering tracks"
-          icon={Briefcase}
-          color="blue"
-        />
-        <StatCard
-          title="Average Progress"
-          value="61%"
-          subtitle="Overall sprint milestone completion"
-          icon={CheckCircle}
-          color="green"
-        />
-        <StatCard
-          title="Allocated Workforce"
-          value="38 Engineers"
-          subtitle="Real active developers & interns"
-          icon={Users}
-          color="purple"
-        />
-      </div>
+      {(() => {
+        const avgProgress = projects.length > 0
+          ? `${Math.round(projects.reduce((acc, p) => acc + Number(p.progress_percentage ?? 0), 0) / projects.length)}%`
+          : '—';
+        const uniqueMemberIds = new Set(projects.flatMap((p) => Array.isArray(p.members) ? p.members : []));
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              title="Active Projects"
+              value={projects.length}
+              subtitle="Currently registered engineering tracks"
+              icon={Briefcase}
+              color="blue"
+            />
+            <StatCard
+              title="Average Progress"
+              value={avgProgress}
+              subtitle="Computed from registered project milestones"
+              icon={CheckCircle}
+              color="green"
+            />
+            <StatCard
+              title="Allocated Members"
+              value={uniqueMemberIds.size}
+              subtitle="Distinct assigned project contributors"
+              icon={Users}
+              color="purple"
+            />
+          </div>
+        );
+      })()}
 
       {/* Projects Grid */}
       <div className="card">
@@ -148,19 +156,19 @@ export const ProjectListView = () => {
                   <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="font-semibold text-slate-500">Milestone Progress</span>
                     <span className="font-mono font-bold text-slate-800">
-                      {p.progress_percentage || 50}%
+                      {p.progress_percentage ?? 0}%
                     </span>
                   </div>
                   <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
                     <div
                       className="bg-blue-600 h-2 rounded-full"
-                      style={{ width: `${p.progress_percentage || 50}%` }}
+                      style={{ width: `${p.progress_percentage ?? 0}%` }}
                     />
                   </div>
 
                   <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Lead: <strong className="text-slate-700">{p.lead_id || 'TL-1001'}</strong></span>
-                    <span>Members: {p.members?.length || 4}</span>
+                    <span>Lead: <strong className="text-slate-700">{p.lead_id || 'Unassigned'}</strong></span>
+                    <span>Members: {p.members?.length ?? 0}</span>
                   </div>
                 </div>
               </div>

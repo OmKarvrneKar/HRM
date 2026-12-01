@@ -14,11 +14,14 @@ export const PayrollCenter = () => {
 
   useEffect(() => {
     const fetchSalary = async () => {
+      const empId = user?.employee_id || user?.emp_id;
+      if (!empId) {
+        setLoading(false);
+        return;
+      }
       try {
         setLoading(true);
-        const data = await payrollApi.getUserSalary(
-          user?.employee_id || user?.emp_id || 'AS-1001'
-        );
+        const data = await payrollApi.getUserSalary(empId);
         const sal = data?.salary || data;
         setSalaryData(sal);
         setSlips(data?.slips || sal?.slips || []);

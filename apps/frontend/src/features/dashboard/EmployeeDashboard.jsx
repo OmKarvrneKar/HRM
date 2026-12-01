@@ -74,10 +74,10 @@ export const EmployeeDashboard = () => {
               Workforce Portal
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Welcome back, {user?.full_name || user?.name || 'Intern'}!
+              Welcome back, {user?.full_name || user?.name || 'Employee'}!
             </h1>
             <p className="text-sm text-blue-200 mt-1">
-              {user?.designation || 'Software Engineering Intern'} • {user?.department || 'Engineering'} • {user?.employee_id || ''}
+              {[user?.designation, user?.department, user?.employee_id].filter(Boolean).join(' • ')}
             </p>
           </div>
 
@@ -108,8 +108,8 @@ export const EmployeeDashboard = () => {
         />
         <StatCard
           title="Casual Leave Balance"
-          value={leaveBalances?.casual_leave?.remaining ?? 6}
-          subtitle="Annual entitlement available"
+          value={leaveBalances?.casual_leave?.remaining ?? '—'}
+          subtitle={leaveBalances ? 'Annual entitlement available' : 'No leave balance configured'}
           icon={CalendarDays}
           color="blue"
         />
@@ -179,11 +179,11 @@ export const EmployeeDashboard = () => {
                       <div className="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden">
                         <div
                           className="bg-blue-600 h-2 rounded-full"
-                          style={{ width: `${prj.progress_percentage || 50}%` }}
+                          style={{ width: `${prj.progress_percentage ?? 0}%` }}
                         />
                       </div>
                       <span className="text-xs font-semibold text-slate-700 font-mono">
-                        {prj.progress_percentage || 50}%
+                        {prj.progress_percentage ?? 0}%
                       </span>
                     </div>
                   </div>

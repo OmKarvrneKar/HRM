@@ -9,7 +9,7 @@ import { attendanceApi } from '../../services/api/attendanceApi';
 
 export const ManagerDashboard = () => {
   const [projects, setProjects] = useState([]);
-  const [usersCount, setUsersCount] = useState(38);
+  const [usersCount, setUsersCount] = useState(0);
   const [teamOverview, setTeamOverview] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -25,7 +25,7 @@ export const ManagerDashboard = () => {
         if (prjRes.status === 'fulfilled') setProjects(prjRes.value?.projects || prjRes.value || []);
         if (usersRes.status === 'fulfilled') {
           const list = usersRes.value?.users || usersRes.value || [];
-          setUsersCount(list.length || 38);
+          setUsersCount(Array.isArray(list) ? list.length : 0);
         }
         if (teamRes.status === 'fulfilled') setTeamOverview(teamRes.value);
       } catch (e) {

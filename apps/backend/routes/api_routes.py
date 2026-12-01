@@ -825,8 +825,11 @@ def generate_user_salary_slip(employee_id):
 
     slip, err = UserService.get_single_salary_slip(actor, employee_id, year_month)
     if not slip:
-        # If not already present in the preceding list, dynamically calculate slip for that requested month
+        # Dynamically compute slip only when an authentic salary structure is configured
         salary_info = UserService.get_salary_info(target_user)
+        if not salary_info.get("configured"):
+            return jsonify({"error": "Salary structure is not configured in database. Cannot generate payslip."}), 400
+
         try:
             parts = year_month.split("-")
             y, m = int(parts[0]), int(parts[1])
@@ -835,17 +838,18 @@ def generate_user_salary_slip(employee_id):
         except Exception:
             month_name = year_month
 
-        gross = salary_info.get("monthly_gross", 80000)
-        basic = salary_info.get("basic", round(gross * 0.5))
-        hra = salary_info.get("hra", round(gross * 0.25))
-        special = salary_info.get("special_allowance", round(gross * 0.15))
-        conveyance = salary_info.get("conveyance", round(gross * 0.10))
-        pf = salary_info.get("pf", 1800)
-        pt = salary_info.get("pt", 200)
-        tds = salary_info.get("tds", 4500)
-        med = salary_info.get("medical_insurance", 500)
-        deductions = pf + pt + tds + med
-        net = gross - deductions
+        basic = salary_info.get("basic_salary") or salary_info.get("basic") or 0
+        hra = salary_info.get("hra") or 0
+        special = salary_info.get("special_allowance") or 0
+        conveyance = salary_info.get("conveyance_allowance") or salary_info.get("conveyance") or 0
+        medical_allowance = salary_info.get("medical_allowance") or 0
+        gross = salary_info.get("monthly_gross") or (basic + hra + special + conveyance + medical_allowance)
+        pf = salary_info.get("pf_deduction") or salary_info.get("pf") or 0
+        pt = salary_info.get("professional_tax") or salary_info.get("pt") or 0
+        tds = salary_info.get("tds_tax") or salary_info.get("tds") or 0
+        med = salary_info.get("medical_insurance") or 0
+        deductions = salary_info.get("total_deductions") or (pf + pt + tds + med)
+        net = salary_info.get("net_salary") if salary_info.get("net_salary") is not None else (gross - deductions)
 
         slip = {
             "slip_id": f"SLP-{employee_id}-{year_month}",

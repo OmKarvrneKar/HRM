@@ -1,10 +1,11 @@
 import os
+import sys
 import random
 import re
 import logging
 from flask import Flask, jsonify, request, redirect, url_for, session, send_from_directory
 from bson import ObjectId
-from config import Config
+from config import Config, TestConfig
 from database.connection import DatabaseManager
 from database.indexes import setup_indexes
 from database.seeds import (
@@ -71,7 +72,17 @@ def create_app(config_class=Config, start_scheduler=True) -> Flask:
     # 1. Initialize MongoDB Database & Indexes
     db = DatabaseManager.get_db(db_name=app.config["DATABASE_NAME"], uri=app.config["MONGODB_URI"])
     setup_indexes(db)
-    seed_real_and_dummy_users(db)
+    allow_startup_seed = (
+        not Config.is_production()
+        and (
+            bool(getattr(config_class, "ENABLE_STARTUP_SEEDING", False))
+            or os.getenv("ENABLE_STARTUP_SEEDING", "false").lower() in ("true", "1", "yes")
+        )
+    )
+    if allow_startup_seed:
+        seed_real_and_dummy_users(db)
+    else:
+        sync_users_from_db(db)
 
     # 2. Register API & Auth Blueprints
     app.register_blueprint(auth_bp)
@@ -320,7 +331,8 @@ def create_app(config_class=Config, start_scheduler=True) -> Flask:
     return app
 
 
-app = create_app()
+_is_test_context = ("pytest" in sys.modules) or (os.getenv("TESTING", "").lower() == "true")
+app = create_app(config_class=TestConfig, start_scheduler=False) if _is_test_context else create_app()
 
 if __name__ == "__main__":
     app.run(host=Config.HOST, port=Config.PORT, debug=Config.DEBUG, use_reloader=False)

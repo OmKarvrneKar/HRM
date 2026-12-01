@@ -74,36 +74,48 @@ export const TeamLeadDashboard = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          title="Squad Strength"
-          value={teamMembers.length || 12}
-          subtitle="Assigned interns & developers"
-          icon={Users}
-          color="blue"
-        />
-        <StatCard
-          title="Pending Leave Reviews"
-          value={pendingLeaves.length}
-          subtitle="Leave & WFH approvals"
-          icon={CalendarDays}
-          color={pendingLeaves.length > 0 ? 'amber' : 'green'}
-        />
-        <StatCard
-          title="Active Squad Projects"
-          value={projects.length}
-          subtitle="Under technical supervision"
-          icon={Briefcase}
-          color="purple"
-        />
-        <StatCard
-          title="Squad Attendance"
-          value="96%"
-          subtitle="Present on shift today"
-          icon={CheckCircle2}
-          color="green"
-        />
-      </div>
+      {(() => {
+        const overviewMembers = teamAttendance?.team_members || [];
+        const presentToday = overviewMembers.filter((m) => m.status === 'PRESENT').length;
+        const squadRate = overviewMembers.length > 0
+          ? `${Math.round((presentToday / overviewMembers.length) * 100)}%`
+          : '—';
+        const squadSubtitle = overviewMembers.length > 0
+          ? `${presentToday} of ${overviewMembers.length} present on shift`
+          : 'No team punch records today';
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Squad Strength"
+              value={teamMembers.length}
+              subtitle="Assigned interns & developers"
+              icon={Users}
+              color="blue"
+            />
+            <StatCard
+              title="Pending Leave Reviews"
+              value={pendingLeaves.length}
+              subtitle="Leave & WFH approvals"
+              icon={CalendarDays}
+              color={pendingLeaves.length > 0 ? 'amber' : 'green'}
+            />
+            <StatCard
+              title="Active Squad Projects"
+              value={projects.length}
+              subtitle="Under technical supervision"
+              icon={Briefcase}
+              color="purple"
+            />
+            <StatCard
+              title="Squad Attendance"
+              value={squadRate}
+              subtitle={squadSubtitle}
+              icon={CheckCircle2}
+              color={presentToday > 0 ? 'green' : 'slate'}
+            />
+          </div>
+        );
+      })()}
 
       {/* Main Grid: Pending Leave Requests & Squad Members */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

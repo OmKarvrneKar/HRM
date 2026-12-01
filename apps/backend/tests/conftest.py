@@ -18,10 +18,14 @@ from permissions.rbac import Role
 
 @pytest.fixture(scope="session")
 def app():
-    # Use separate test database
+    # Ensure isolated mock database before creating app
+    DatabaseManager.close()
     app_instance = create_app(config_class=TestConfig, start_scheduler=False)
+    assert DatabaseManager.is_mock() is True, "Test suite must never attach to a live MongoDB instance"
+    assert app_instance.config.get("DATABASE_NAME") == TestConfig.DATABASE_NAME
     yield app_instance
-    # Clean up test DB
+    # Clean up test DB (mock only)
+    assert DatabaseManager.is_mock() is True
     db = DatabaseManager.get_db(db_name=TestConfig.DATABASE_NAME)
     db.client.drop_database(TestConfig.DATABASE_NAME)
 

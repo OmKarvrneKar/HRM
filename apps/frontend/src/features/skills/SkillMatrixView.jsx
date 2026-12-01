@@ -22,12 +22,12 @@ export const SkillMatrixView = () => {
   const [submitting, setSubmitting] = useState(false);
 
   const fetchSkills = async () => {
+    const empId = user?.employee_id || user?.emp_id;
     try {
       setLoading(true);
-      const [catRes, userRes] = await Promise.allSettled([
-        skillsApi.getCategories(),
-        skillsApi.getUserSkills(user?.employee_id || user?.emp_id || 'AS-1001'),
-      ]);
+      const calls = [skillsApi.getCategories()];
+      if (empId) calls.push(skillsApi.getUserSkills(empId));
+      const [catRes, userRes] = await Promise.allSettled(calls);
 
       if (catRes.status === 'fulfilled') {
         const cats = catRes.value?.categories || [];
@@ -208,7 +208,7 @@ export const SkillMatrixView = () => {
                       <Star
                         key={star}
                         className={`w-4 h-4 ${
-                          star <= (s.proficiency_level || s.rating || 3)
+                          star <= (s.proficiency_level ?? s.rating ?? 0)
                             ? 'text-amber-400 fill-amber-400'
                             : 'text-slate-200'
                         }`}
@@ -216,7 +216,7 @@ export const SkillMatrixView = () => {
                     ))}
                   </div>
                   <span className="text-xs font-semibold text-slate-700">
-                    Level {s.proficiency_level || s.rating || 3}/5
+                    Level {s.proficiency_level ?? s.rating ?? 0}/5
                   </span>
                 </div>
               </div>

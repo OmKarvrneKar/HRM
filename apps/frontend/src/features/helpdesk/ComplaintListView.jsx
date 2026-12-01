@@ -103,29 +103,34 @@ export const ComplaintListView = () => {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          title="Active Tickets"
-          value={complaints.length}
-          subtitle="Submitted requests"
-          icon={LifeBuoy}
-          color="blue"
-        />
-        <StatCard
-          title="Confidentiality Assurance"
-          value="100% Encrypted"
-          subtitle="Protected under POSH & Ethics Policy"
-          icon={Shield}
-          color="green"
-        />
-        <StatCard
-          title="Resolved Within SLA"
-          value="98%"
-          subtitle="48-hour resolution target"
-          icon={CheckCircle2}
-          color="purple"
-        />
-      </div>
+      {(() => {
+        const resolvedCount = complaints.filter((c) => ['Resolved', 'Closed', 'RESOLVED', 'CLOSED'].includes(c.status)).length;
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              title="Active Tickets"
+              value={complaints.length}
+              subtitle="Submitted requests"
+              icon={LifeBuoy}
+              color="blue"
+            />
+            <StatCard
+              title="Confidentiality Assurance"
+              value="Encrypted"
+              subtitle="Protected under POSH & Ethics Policy"
+              icon={Shield}
+              color="green"
+            />
+            <StatCard
+              title="Resolved Tickets"
+              value={resolvedCount}
+              subtitle={complaints.length > 0 ? `${resolvedCount} of ${complaints.length} resolved` : 'No tickets logged yet'}
+              icon={CheckCircle2}
+              color="purple"
+            />
+          </div>
+        );
+      })()}
 
       {/* Complaints Table with genuine empty state */}
       <div className="card">

@@ -125,29 +125,36 @@ export const AttendancePortal = () => {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          title="Working Days This Month"
-          value="22 Days"
-          subtitle="Enterprise standard calendar"
-          icon={Calendar}
-          color="blue"
-        />
-        <StatCard
-          title="On-Time Attendance"
-          value="100%"
-          subtitle="Punctual check-ins recorded"
-          icon={CheckCircle2}
-          color="green"
-        />
-        <StatCard
-          title="Correction Intimations"
-          value={corrections.length}
-          subtitle="Pending supervisor review"
-          icon={Clock}
-          color={corrections.length > 0 ? 'amber' : 'purple'}
-        />
-      </div>
+      {(() => {
+        const loggedDays = history.length;
+        const onTimeDays = history.filter((h) => !h.is_late && h.status !== 'LATE' && h.late_arrival_status !== 'LATE').length;
+        const onTimeRate = loggedDays > 0 ? `${Math.round((onTimeDays / loggedDays) * 100)}%` : '—';
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard
+              title="Logged Days (30d)"
+              value={`${loggedDays} Day(s)`}
+              subtitle="Recorded attendance days"
+              icon={Calendar}
+              color="blue"
+            />
+            <StatCard
+              title="On-Time Attendance"
+              value={onTimeRate}
+              subtitle={loggedDays > 0 ? `${onTimeDays} of ${loggedDays} on time` : 'No punch logs recorded'}
+              icon={CheckCircle2}
+              color={loggedDays > 0 ? 'green' : 'slate'}
+            />
+            <StatCard
+              title="Correction Intimations"
+              value={corrections.length}
+              subtitle="Pending supervisor review"
+              icon={Clock}
+              color={corrections.length > 0 ? 'amber' : 'purple'}
+            />
+          </div>
+        );
+      })()}
 
       {/* Attendance History Table */}
       <div className="card">

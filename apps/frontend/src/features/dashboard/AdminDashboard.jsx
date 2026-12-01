@@ -51,22 +51,22 @@ export const AdminDashboard = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total User Accounts"
-          value={users.length || 38}
-          subtitle="Authentic users in MongoDB"
+          value={users.length}
+          subtitle="Registered users in database"
           icon={Users}
           color="blue"
         />
         <StatCard
-          title="Database Persistence"
-          value="Healthy"
-          subtitle="Persistent JSON / Mongomock"
+          title="Active Accounts"
+          value={users.filter((u) => u.is_active !== false).length}
+          subtitle="Enabled workforce logins"
           icon={Server}
           color="green"
         />
         <StatCard
-          title="Dummy Records"
-          value="0 (Purged)"
-          subtitle="Clean genuine environment"
+          title="Flagged Accounts"
+          value={users.filter((u) => Boolean(u.needs_manual_confirmation)).length}
+          subtitle="Pending manual verification"
           icon={ShieldCheck}
           color="purple"
         />
