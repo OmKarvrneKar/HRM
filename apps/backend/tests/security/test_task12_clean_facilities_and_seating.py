@@ -291,6 +291,35 @@ def test_disk_persistence_across_reload_in_sandbox(monkeypatch):
             assert db1.facility_rooms.count_documents({}) == 0
             assert db1.seating_allocations.count_documents({}) == 0
 
+            # Task 26: Normal startup no longer auto-seeds dummy/workforce accounts; insert synthetic actors for persistence test
+            if db1.users.count_documents({}) == 0:
+                db1.users.insert_many([
+                    {
+                        "employee_id": "SYN-T12P-ADM",
+                        "emp_id": "SYN-T12P-ADM",
+                        "full_name": "Persist Test Admin",
+                        "email": "syn.p.adm@test.local",
+                        "password_hash": hash_password("TestPass@123"),
+                        "role": Role.ADMIN,
+                        "department": "Administration",
+                        "is_active": True,
+                        "status": "active",
+                        "created_at": datetime.now(timezone.utc),
+                    },
+                    {
+                        "employee_id": "SYN-T12P-EMP",
+                        "emp_id": "SYN-T12P-EMP",
+                        "full_name": "Persist Test Employee",
+                        "email": "syn.p.emp@test.local",
+                        "password_hash": hash_password("TestPass@123"),
+                        "role": Role.EMPLOYEE,
+                        "department": "Engineering",
+                        "is_active": True,
+                        "status": "active",
+                        "created_at": datetime.now(timezone.utc),
+                    },
+                ])
+
             adm = db1.users.find_one({"role": Role.ADMIN})
             emp = db1.users.find_one({"role": Role.EMPLOYEE})
             assert adm and emp

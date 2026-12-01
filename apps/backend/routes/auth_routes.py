@@ -7,7 +7,13 @@ from bson import ObjectId
 from database.connection import get_db
 from auth.security import verify_password, hash_password, generate_jwt_token, decode_jwt_token
 from auth.rate_limiter import LoginRateLimiter
-from permissions.rbac import require_auth, Role, get_token_from_request
+from permissions.rbac import (
+    require_auth,
+    Role,
+    get_token_from_request,
+    is_user_inactive as _is_user_inactive,
+    resolve_user_by_identity,
+)
 from services.attendance_service import AttendanceService
 from services.user_service import UserService
 from services.audit_service import AuditService
@@ -32,6 +38,37 @@ def _validate_password_policy(password: str) -> tuple[bool, str]:
     if not re.search(r"\d", password):
         return False, "Password must contain at least one digit."
     return True, ""
+
+
+def _validate_activation_target(db, user: dict, emp_id: str, gmail: str):
+    """Validates account eligibility and HR-registered email match before activation steps."""
+    if _is_user_inactive(user):
+        return jsonify({"error": "This account is inactive. Please reach out to HR administrator."}), 403
+
+    if user.get("is_email_verified") is True and user.get("account_status") == "active":
+        return jsonify({
+            "error": "This account is already activated and verified. Please sign in directly or use 'Forgot Password' if needed."
+        }), 400
+
+    reg_email = (user.get("personal_email") or user.get("email") or "").strip().lower()
+    if not reg_email:
+        return jsonify({
+            "error": f"No registered email is configured on file for {emp_id}. Please contact HR administrator."
+        }), 400
+    if reg_email != gmail:
+        return jsonify({
+            "error": f"The provided Gmail address ({gmail}) does not match the registered personal email on file for {emp_id}. Please enter your registered personal Gmail or contact HR."
+        }), 400
+
+    existing_claim = db.users.find_one({
+        "employee_id": {"$ne": emp_id},
+        "$or": [{"email": gmail}, {"personal_email": gmail}],
+        "is_email_verified": True
+    })
+    if existing_claim:
+        return jsonify({"error": "This Gmail address is already registered and verified by another account."}), 400
+
+    return None
 
 
 # ============================================================================
@@ -186,14 +223,14 @@ def login():
         }), 403
 
     # 2. Check active status
-    if not user.get("is_active", True) or user.get("status") in ("deactivated", "offboarded"):
+    if _is_user_inactive(user):
         return jsonify({"error": "Your account has been deactivated or offboarded. Please contact HR."}), 403
 
     LoginRateLimiter.reset_attempts(ip_address, rate_key)
 
-    # Set up session variables for stateful authentication
+    # Set up session variables for stateful authentication referencing authoritative DB _id
     emp_code = user.get("emp_id") or user.get("employee_id")
-    session["user_id"] = emp_code or str(user.get("_id"))
+    session["user_id"] = str(user["_id"]) if user.get("_id") is not None else emp_code
     session["emp_id"] = emp_code
     raw_role = (user.get("role") or "employee").lower()
     session["role"] = raw_role
@@ -287,19 +324,17 @@ def get_dev_current_otp():
     email = request.args.get("email", "").strip().lower()
     purpose = request.args.get("purpose", "").strip().upper()
 
+    if not email:
+        return jsonify({
+            "error": "Target email query parameter is required."
+        }), 400
+
     entry = None
-    if email and purpose:
+    if purpose:
         entry = OtpService.get_dev_otp(email, purpose)
-    elif email:
+    else:
         for p in OtpPurpose.ALL_PURPOSES:
             entry = OtpService.get_dev_otp(email, p)
-            if entry:
-                break
-    else:
-        # Latest active dev OTP
-        now = datetime.now(timezone.utc)
-        for key, candidate in sorted(OtpService._dev_latest_otps.items(), key=lambda x: x[1].get("created_at") or now, reverse=True):
-            entry = OtpService.get_dev_otp(candidate["email"], candidate["purpose"])
             if entry:
                 break
 
@@ -332,7 +367,7 @@ def logout():
         if payload and payload.get("user_id"):
             try:
                 db = get_db()
-                user = db.users.find_one({"_id": ObjectId(payload["user_id"])})
+                user = resolve_user_by_identity(db, payload.get("user_id"))
             except Exception:
                 pass
 
@@ -393,27 +428,9 @@ def request_activation_otp():
     if not user:
         return jsonify({"error": f"No employee account found for Employee ID '{emp_id}'."}), 404
 
-    # Check if account is already fully activated with a verified email
-    if user.get("is_email_verified") is True and user.get("account_status") == "active":
-        return jsonify({
-            "error": "This account is already activated and verified. Please sign in directly or use 'Forgot Password' if needed."
-        }), 400
-
-    # Verify that the entered Gmail matches the employee's registered personal email on file
-    reg_email = (user.get("personal_email") or user.get("email") or "").strip().lower()
-    if reg_email and reg_email != gmail:
-        return jsonify({
-            "error": f"The provided Gmail address ({gmail}) does not match the registered personal email on file for {emp_id}. Please enter your registered personal Gmail or contact HR."
-        }), 400
-
-    # Prevent assigning a Gmail address already claimed and verified by another user
-    existing_claim = db.users.find_one({
-        "employee_id": {"$ne": emp_id},
-        "$or": [{"email": gmail}, {"personal_email": gmail}],
-        "is_email_verified": True
-    })
-    if existing_claim:
-        return jsonify({"error": "This Gmail address is already registered and verified by another account."}), 400
+    validation_err = _validate_activation_target(db, user, emp_id, gmail)
+    if validation_err:
+        return validation_err
 
     success, msg = OtpService.generate_otp(
         email=gmail,
@@ -430,7 +447,7 @@ def request_activation_otp():
         "employee_id": emp_id,
         "full_name": user.get("full_name")
     }
-    if Config.is_development():
+    if not Config.is_production() and Config.is_dev_otp_mode():
         debug_otp = OtpService.get_debug_otp(email=gmail, purpose=OtpPurpose.ACTIVATION)
         if debug_otp:
             resp_payload["debug_otp"] = debug_otp
@@ -458,12 +475,16 @@ def complete_activation():
     if not user:
         return jsonify({"error": f"No employee account found for Employee ID '{emp_id}'."}), 404
 
+    validation_err = _validate_activation_target(db, user, emp_id, gmail)
+    if validation_err:
+        return validation_err
+
     # Verify password policy
     valid_pw, pw_err = _validate_password_policy(password)
     if not valid_pw:
         return jsonify({"error": pw_err}), 400
 
-    # Verify OTP
+    # Verify OTP exclusively via OtpService
     verified, otp_msg, token_doc = OtpService.verify_otp(
         email=gmail,
         otp_plain=otp,
@@ -471,10 +492,7 @@ def complete_activation():
         consume=True
     )
     if not verified:
-        if user.get("activation_otp") and str(user.get("activation_otp")).strip() == otp.strip():
-            verified = True
-        else:
-            return jsonify({"error": otp_msg}), 400
+        return jsonify({"error": otp_msg}), 400
 
     now = datetime.now(timezone.utc)
     hashed_pw = hash_password(password)
@@ -567,7 +585,7 @@ def forgot_password():
             "employee_id": user.get("employee_id")
         }), 403
 
-    if not user.get("is_active", True):
+    if _is_user_inactive(user):
         return jsonify({"error": "This account is inactive. Please reach out to HR administrator."}), 403
 
     success, msg = OtpService.generate_otp(
@@ -591,7 +609,7 @@ def forgot_password():
         "success": True,
         "message": msg or f"Verification code sent to {email}. Valid for 5 minutes."
     }
-    if Config.is_development():
+    if not Config.is_production() and Config.is_dev_otp_mode():
         debug_otp = OtpService.get_debug_otp(email=email, purpose=OtpPurpose.PASSWORD_RESET)
         if debug_otp:
             resp_payload["debug_otp"] = debug_otp
@@ -627,9 +645,21 @@ def reset_password():
     if not user:
         return jsonify({"error": "User account not found."}), 404
 
-    target_email = (user.get("email") or user.get("personal_email") or user.get("official_email") or "").strip().lower()
+    if _is_user_inactive(user):
+        return jsonify({"error": "This account is inactive. Please reach out to HR administrator."}), 403
 
-    # Verify single-use OTP
+    if user.get("is_email_verified") is False or user.get("account_status") == "pending_activation":
+        return jsonify({
+            "error": "This account has not completed initial email activation. Please complete first-time activation.",
+            "needs_activation": True,
+            "employee_id": user.get("employee_id")
+        }), 403
+
+    target_email = (user.get("email") or user.get("personal_email") or user.get("official_email") or "").strip().lower()
+    if not target_email:
+        return jsonify({"error": "No registered email on file for this account. Please contact HR."}), 400
+
+    # Verify single-use OTP exclusively via OtpService
     verified, otp_msg, _ = OtpService.verify_otp(
         email=target_email,
         otp_plain=code,
@@ -637,10 +667,7 @@ def reset_password():
         consume=True
     )
     if not verified:
-        if user.get("activation_otp") and str(user.get("activation_otp")).strip() == code:
-            verified = True
-        else:
-            return jsonify({"error": otp_msg or "Invalid or expired verification code."}), 400
+        return jsonify({"error": otp_msg or "Invalid or expired verification code."}), 400
 
     hashed_pw = hash_password(new_password)
     now = datetime.now(timezone.utc)
@@ -699,9 +726,9 @@ def request_change_password_otp():
     if not success:
         return jsonify({"error": msg}), 400
 
-    # In dev mode, check if OTP was captured for display in response hint
+    # Only return dev OTP when strict DEV_OTP_MODE is explicitly enabled in non-production
     dev_otp = None
-    if Config.is_development():
+    if not Config.is_production() and Config.is_dev_otp_mode():
         dev_otp = OtpService.get_debug_otp(email=current_email, purpose=OtpPurpose.PASSWORD_CHANGE)
 
     resp_data = {
@@ -802,7 +829,7 @@ def request_change_email_current_otp():
         "success": True,
         "message": f"Verification code sent to current email {current_email}."
     }
-    if Config.is_development():
+    if not Config.is_production() and Config.is_dev_otp_mode():
         debug_otp = OtpService.get_debug_otp(email=current_email, purpose=OtpPurpose.EMAIL_CHANGE_CURRENT)
         if debug_otp:
             resp_payload["debug_otp"] = debug_otp
@@ -890,7 +917,7 @@ def request_change_email_new_otp():
         "success": True,
         "message": f"Verification code sent to {new_email}. Valid for 10 minutes."
     }
-    if Config.is_development():
+    if not Config.is_production() and Config.is_dev_otp_mode():
         debug_otp = OtpService.get_debug_otp(email=new_email, purpose=OtpPurpose.EMAIL_CHANGE_NEW)
         if debug_otp:
             resp_payload["debug_otp"] = debug_otp

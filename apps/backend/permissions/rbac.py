@@ -277,9 +277,64 @@ def get_token_from_request() -> str | None:
     return request.cookies.get(Config.JWT_COOKIE_NAME)
 
 
+INACTIVE_ACCOUNT_STATUSES = ("inactive", "deactivated", "offboarded", "suspended")
+
+
+def is_user_inactive(user: dict | None) -> bool:
+    """Returns True if an account is missing, inactive, deactivated, offboarded, or suspended."""
+    if not user:
+        return True
+    if not user.get("is_active", True):
+        return True
+    status_val = (user.get("status") or "").strip().lower()
+    account_status_val = (user.get("account_status") or "").strip().lower()
+    return status_val in INACTIVE_ACCOUNT_STATUSES or account_status_val in INACTIVE_ACCOUNT_STATUSES
+
+
+def resolve_user_by_identity(db, identifier=None) -> dict | None:
+    """
+    Resolves an authoritative user document from db.users safely without throwing on invalid ObjectIds.
+    - Valid MongoDB ObjectId strings match `_id` (ObjectId or matching string `_id`).
+    - Non-ObjectId identifiers (e.g., employee IDs) match `_id`, `employee_id`, or `emp_id`.
+    Returns None if no persisted user record exists.
+    """
+    if db is None or identifier is None:
+        return None
+
+    raw_id = str(identifier).strip()
+    if not raw_id:
+        return None
+
+    if ObjectId.is_valid(raw_id):
+        return db.users.find_one({
+            "$or": [
+                {"_id": ObjectId(raw_id)},
+                {"_id": raw_id},
+            ]
+        })
+
+    return db.users.find_one({
+        "$or": [
+            {"_id": raw_id},
+            {"employee_id": raw_id},
+            {"emp_id": raw_id},
+        ]
+    })
+
+
+def _clear_auth_cookies(resp) -> None:
+    for path in ("/", "/api", "/api/auth"):
+        resp.delete_cookie(Config.JWT_COOKIE_NAME, path=path)
+        resp.delete_cookie("session", path=path)
+
+
 def require_auth(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
+        from flask import session
+
+        auth_header = request.headers.get("Authorization", "")
+        has_bearer_header = auth_header.startswith("Bearer ")
         token = get_token_from_request()
         user = None
         db = get_db()
@@ -287,58 +342,36 @@ def require_auth(f):
         if token:
             payload = decode_jwt_token(token)
             if payload and payload.get("user_id"):
-                try:
-                    user = db.users.find_one({"_id": ObjectId(payload["user_id"])})
-                except Exception:
-                    user = None
+                user = resolve_user_by_identity(db, payload.get("user_id"))
 
-        if not user:
-            # Check Flask session variables fallback
-            from flask import session
+        # Check Flask session fallback only when no explicit Bearer Authorization header was provided
+        if not user and not has_bearer_header:
             session_uid = session.get("user_id")
-            session_emp = session.get("emp_id")
+            session_emp = session.get("emp_id") or session.get("employee_id")
             if session_uid:
-                try:
-                    user = db.users.find_one({"_id": ObjectId(session_uid)})
-                except Exception:
-                    user = None
-            if not user and session_emp:
-                try:
-                    user = db.users.find_one({
-                        "$or": [
-                            {"emp_id": session_emp},
-                            {"employee_id": session_emp}
-                        ]
-                    })
-                except Exception:
-                    user = None
-
-            if not user and session_uid and session.get("role"):
-                user = {
-                    "emp_id": session_emp or session_uid,
-                    "employee_id": session_emp or session_uid,
-                    "name": session.get("name") or "Test User",
-                    "role": str(session.get("role")).lower(),
-                    "is_active": True,
-                    "status": "active"
-                }
+                user = resolve_user_by_identity(db, session_uid)
+            elif session_emp:
+                user = resolve_user_by_identity(db, session_emp)
 
         if not user:
+            if not has_bearer_header:
+                session.clear()
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Authentication required. Please log in."}), 401
             resp = redirect(url_for("login", next=request.path))
-            resp.delete_cookie(Config.JWT_COOKIE_NAME)
+            _clear_auth_cookies(resp)
             return resp
 
-        if not user.get("is_active", True) or user.get("status") in ("deactivated", "offboarded"):
+        if is_user_inactive(user):
+            if not has_bearer_header:
+                session.clear()
             if request.path.startswith("/api/"):
                 return jsonify({"error": "Account has been deactivated or offboarded. Contact administration."}), 403
             resp = redirect(url_for("login"))
-            resp.delete_cookie(Config.JWT_COOKIE_NAME)
+            _clear_auth_cookies(resp)
             return resp
 
         # Synchronize session role with database record to prevent session tampering
-        from flask import session
         db_role = user.get("role")
         if "role" in session and session.get("role") != db_role:
             session["role"] = db_role

@@ -1,6 +1,5 @@
 import os
 import sys
-import random
 import re
 import logging
 from flask import Flask, jsonify, request, redirect, url_for, session, send_from_directory
@@ -13,7 +12,7 @@ from database.seeds import (
     seed_default_users as _seed_default_users
 )
 from scheduler.scheduler import DistributedScheduler
-from permissions.rbac import get_token_from_request, Role, normalize_role
+from permissions.rbac import get_token_from_request, Role, normalize_role, resolve_user_by_identity
 from auth.security import decode_jwt_token
 from routes.auth_routes import auth_bp
 from routes.api_routes import api_bp
@@ -147,7 +146,7 @@ def create_app(config_class=Config, start_scheduler=True) -> Flask:
                 payload = decode_jwt_token(token)
                 if payload and payload.get("user_id"):
                     active_db = DatabaseManager.get_db()
-                    user = active_db.users.find_one({"_id": ObjectId(payload["user_id"])})
+                    user = resolve_user_by_identity(active_db, payload.get("user_id"))
 
             if user:
                 from services.attendance_service import AttendanceService
@@ -246,57 +245,6 @@ def create_app(config_class=Config, start_scheduler=True) -> Flask:
     @app.route("/app/<path:path>")
     def serve_react_app(path):
         return _serve_react_spa(path)
-
-    @app.route('/generate-otp', methods=['POST', 'GET'])
-    def generate_otp():
-        emp_id = (request.form.get('emp_id') or request.args.get('emp_id') or "").strip()
-        if not emp_id and request.is_json:
-            data = request.get_json(silent=True) or {}
-            emp_id = (data.get('emp_id') or data.get('employee_id') or "").strip()
-
-        active_db = DatabaseManager.get_db()
-        user = None
-        if emp_id:
-            user = active_db.users.find_one({
-                "$or": [
-                    {"emp_id": re.compile(f"^{re.escape(emp_id)}$", re.IGNORECASE)},
-                    {"employee_id": re.compile(f"^{re.escape(emp_id)}$", re.IGNORECASE)}
-                ]
-            })
-
-        if user:
-            # Generate a 6-digit test OTP
-            auto_otp = str(random.randint(100000, 999999))
-            actual_emp_id = user.get("emp_id") or user.get("employee_id") or emp_id
-
-            # Save it to the user's document in the DB
-            active_db.users.update_one(
-                {"_id": user["_id"]},
-                {"$set": {"activation_otp": auto_otp, "emp_id": actual_emp_id}}
-            )
-
-            # Sync to OtpService for activation verification
-            try:
-                from services.otp_service import OtpService, OtpPurpose
-                from datetime import datetime, timezone, timedelta
-                user_email = user.get("personal_email") or user.get("email") or ""
-                if user_email:
-                    OtpService._dev_latest_otps[f"{user_email}:{OtpPurpose.ACTIVATION}"] = {
-                        "otp": auto_otp,
-                        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=15)
-                    }
-                OtpService._last_generated_otp = auto_otp
-            except Exception as e:
-                logger.warning("Could not sync OTP to OtpService: %s", e)
-
-            return jsonify({
-                "success": True,
-                "generated_otp": auto_otp,
-                "emp_id": actual_emp_id,
-                "message": f"OTP {auto_otp} generated successfully for {actual_emp_id}."
-            }), 200
-
-        return jsonify({"success": False, "error": "Employee ID not found"}), 404
 
     # 4. Error handlers
     @app.errorhandler(400)

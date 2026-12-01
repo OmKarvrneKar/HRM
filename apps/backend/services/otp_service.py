@@ -35,7 +35,6 @@ class OtpService:
     """
 
     _dev_latest_otps: Dict[str, Dict[str, Any]] = {}
-    _last_generated_otp: Optional[str] = None
 
     @staticmethod
     def _hash_otp(otp_plain: str) -> str:
@@ -118,24 +117,6 @@ class OtpService:
         otp_hash = cls._hash_otp(otp_plain)
         expires_at = now + timedelta(minutes=OTP_EXPIRY_MINUTES)
 
-        # REVEAL OTP FOR TESTING (Console Terminal Logs)
-        print("\n" + "=" * 60, flush=True)
-        print(f"[DEV TESTING] OTP: {otp_plain}", flush=True)
-        print(f"[DEV TESTING] Target: {email_clean} | Purpose: {purpose} | EmpID: {employee_id or 'N/A'}", flush=True)
-        print("=" * 60 + "\n", flush=True)
-        logger.info("[DEV TESTING] OTP: %s generated for %s [%s]", otp_plain, email_clean, purpose)
-
-        # Cache debug OTP in memory for development inspection & JSON responses
-        cls._last_generated_otp = otp_plain
-        cls._dev_latest_otps[f"{email_clean}:{purpose}"] = {
-            "otp": otp_plain,
-            "email": email_clean,
-            "purpose": purpose,
-            "employee_id": employee_id,
-            "expires_at": expires_at,
-            "created_at": now
-        }
-
         doc = {
             "email": email_clean,
             "otp_hash": otp_hash,
@@ -188,14 +169,14 @@ class OtpService:
                 "created_at": now
             }
 
-            # 3. Print prominent, clearly labeled banner to local backend development console
+            # 3. Print prominent status banner without exposing plaintext OTP secrets
             console_banner = (
                 "\n" + "=" * 80 + "\n"
                 " [DEVELOPMENT OTP MODE ACTIVE]\n"
                 f"  Target Recipient: {email_clean}\n"
                 f"  Employee ID:      {employee_id or 'N/A'}\n"
                 f"  Purpose:          {purpose}\n"
-                f"  Generated OTP:    {otp_plain}\n"
+                "  Status:           Active (stored hashed in DB; secret omitted from logs)\n"
                 f"  Validity:         {OTP_EXPIRY_MINUTES} minutes (Single-use, max {MAX_VERIFICATION_ATTEMPTS} attempts)\n"
                 "  Notice:           Actual SMTP email delivery suppressed in development mode.\n"
                 + "=" * 80 + "\n"
@@ -217,6 +198,9 @@ class OtpService:
             )
 
             return True, f"Verification code generated for {email_clean}. Valid for {OTP_EXPIRY_MINUTES} minutes."
+
+        # Clear any stale in-memory dev cache entry when DEV_OTP_MODE is inactive
+        cls._dev_latest_otps.pop(f"{email_clean}:{purpose}", None)
 
         # PRODUCTION / REAL SMTP DELIVERY MODE:
         dispatch_res = ExternalNotificationService.send_email(
@@ -427,26 +411,26 @@ class OtpService:
     @classmethod
     def get_debug_otp(cls, email: Optional[str] = None, purpose: Optional[str] = None) -> Optional[str]:
         """
-        Retrieves the generated 6-digit OTP for development/testing environments.
-        Strictly returns None if running in production mode.
+        Retrieves the active 6-digit OTP ONLY when DEV_OTP_MODE is explicitly enabled
+        in a non-production environment. Never reveals OTPs across users or after expiry/use.
         """
         from config import Config
-        if Config.is_production():
+        if Config.is_production() or not Config.is_dev_otp_mode():
             return None
 
         email_clean = (email or "").strip().lower()
-        purpose_clean = (purpose or "").strip().upper()
+        if not email_clean:
+            return None
 
-        if email_clean and purpose_clean:
-            entry = cls._dev_latest_otps.get(f"{email_clean}:{purpose_clean}")
+        purpose_clean = (purpose or "").strip().upper()
+        if purpose_clean:
+            entry = cls.get_dev_otp(email_clean, purpose_clean)
+            return entry.get("otp") if entry else None
+
+        for p in OtpPurpose.ALL_PURPOSES:
+            entry = cls.get_dev_otp(email_clean, p)
             if entry:
                 return entry.get("otp")
 
-        if email_clean:
-            for p in OtpPurpose.ALL_PURPOSES:
-                entry = cls._dev_latest_otps.get(f"{email_clean}:{p}")
-                if entry:
-                    return entry.get("otp")
-
-        return cls._last_generated_otp
+        return None
 

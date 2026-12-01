@@ -17,6 +17,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verifies a plaintext password against an Argon2 or Werkzeug hash."""
     if not plain_password or not hashed_password:
         return False
+    if not isinstance(plain_password, str) or not isinstance(hashed_password, str):
+        return False
 
     # 1. Try Argon2
     try:
@@ -35,10 +37,6 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception:
         pass
 
-    # 3. Direct equality fallback (testing mode)
-    if hashed_password == plain_password:
-        return True
-
     return False
 
 
@@ -52,7 +50,7 @@ def generate_jwt_token(user: dict, remember_me: bool = False) -> str:
         # Standard session: Config.JWT_ACCESS_TOKEN_EXPIRES_MINUTES
         expires_at = now + timedelta(minutes=Config.JWT_ACCESS_TOKEN_EXPIRES_MINUTES)
 
-    user_id_val = user.get("_id") or user.get("emp_id") or user.get("employee_id") or user.get("id") or "user"
+    user_id_val = user.get("_id") or user.get("emp_id") or user.get("employee_id") or user.get("id") or ""
     payload = {
         "user_id": str(user_id_val),
         "employee_id": user.get("employee_id") or user.get("emp_id"),
